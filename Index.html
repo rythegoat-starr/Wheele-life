@@ -1,0 +1,454 @@
+
+extends VehicleBody3D
+
+enum BikeType {
+	BMX_STREET,
+	BMX_PARK,
+	DIRT_JUMPER,
+	STREET_BIKE,
+	SPORT_BIKE,
+	CRUISER,
+	SCOOTER,
+	ELECTRIC_SCOOTER,
+	ELECTRIC_BIKE,
+	TRIALS_BIKE,
+	FAT_BIKE,
+	FIXED_GEAR
+}
+
+@export var steering_speed := 3.0
+@export var balance_strength := 18.0
+@export var wheelie_speed_limit := 4.0
+
+var current_bike: BikeType = BikeType.BMX_STREET
+var max_engine_force := 95.0
+var max_brake_force := 18.0
+var max_steering := 0.52
+var wheelie_torque := 58.0
+
+var current_steering := 0.0
+var using_first_person := false
+
+var touch_accelerate := false
+var touch_brake := false
+var touch_wheelie := false
+var touch_left := false
+var touch_right := false
+
+var maps := [
+	"City Streets",
+	"Skate Park",
+	"Mountain Trails",
+	"Industrial Yard",
+	"Beach Boardwalk",
+	"Underground Car Park",
+	"Rooftop Course"
+]
+
+var map_paths := [
+	"res://maps/city_streets.tscn",
+	"res://maps/skate_park.tscn",
+	"res://maps/mountain_trails.tscn",
+	"res://maps/industrial_yard.tscn",
+	"res://maps/beach_boardwalk.tscn",
+	"res://maps/underground.tscn",
+	"res://maps/rooftop.tscn"
+]
+
+var map_index := 0
+var current_map_name := "City Streets"
+
+var speed_label: Label
+var bike_label: Label
+var map_label: Label
+
+var hud_layer: CanvasLayer
+var bottom_controls: HBoxContainer
+
+@onready var camera_3rd: Camera3D = $Camera3rd
+@onready var camera_1st: Camera3D = $Camera1st
+@onready var front_wheel: VehicleWheel3D = $FrontWheel
+@onready var rear_wheel: VehicleWheel3D = $RearWheel
+
+
+func _ready():
+	set_bike_type(BikeType.BMX_STREET)
+
+	rear_wheel.use_as_traction = true
+	front_wheel.use_as_traction = false
+
+	front_wheel.use_as_steering = true
+	rear_wheel.use_as_steering = false
+
+	camera_3rd.current = true
+	camera_1st.current = false
+
+	create_hud()
+
+
+func _physics_process(delta):
+	var accelerate_input := 0.0
+	var brake_input := 0.0
+	var steer_input := 0.0
+
+	# Keyboard
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		accelerate_input = 1.0
+
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		brake_input = 1.0
+
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		steer_input += 1.0
+
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		steer_input -= 1.0
+
+	var wheelie_input := Input.is_key_pressed(KEY_SPACE)
+
+	# Mobile
+	if touch_accelerate:
+		accelerate_input = 1.0
+
+	if touch_brake:
+		brake_input = 1.0
+
+	if touch_left:
+		steer_input = 1.0
+
+	if touch_right:
+		steer_input = -1.0
+
+	if touch_wheelie:
+		wheelie_input = true
+
+	# Driving
+	engine_force = accelerate_input * max_engine_force
+	brake = brake_input * max_brake_force
+
+	var target_steering := steer_input * max_steering
+
+	current_steering = move_toward(
+		current_steering,
+		target_steering,
+		steering_speed * delta
+	)
+
+	steering = current_steering
+
+	# Wheelie
+	if wheelie_input and linear_velocity.length() > wheelie_speed_limit:
+		apply_torque(global_basis.x * wheelie_torque)
+
+		var pitch := rotation.x
+
+		if pitch < -0.35:
+			apply_torque(global_basis.x * -balance_strength)
+		elif pitch > -0.05:
+			apply_torque(global_basis.x * balance_strength)
+
+	# Camera
+	if Input.is_key_pressed(KEY_C):
+		if not camera_toggle_locked:
+			toggle_camera()
+			camera_toggle_locked = true
+	else:
+		camera_toggle_locked = false
+
+	# Bike presets
+	if Input.is_key_pressed(KEY_1):
+		if not bike_key_locked:
+			set_bike_type(BikeType.BMX_STREET)
+			bike_key_locked = true
+	elif Input.is_key_pressed(KEY_2):
+		if not bike_key_locked:
+			set_bike_type(BikeType.SCOOTER)
+			bike_key_locked = true
+	elif Input.is_key_pressed(KEY_3):
+		if not bike_key_locked:
+			set_bike_type(BikeType.ELECTRIC_SCOOTER)
+			bike_key_locked = true
+	elif Input.is_key_pressed(KEY_4):
+		if not bike_key_locked:
+			set_bike_type(BikeType.SPORT_BIKE)
+			bike_key_locked = true
+	elif Input.is_key_pressed(KEY_5):
+		if not bike_key_locked:
+			set_bike_type(BikeType.TRIALS_BIKE)
+			bike_key_locked = true
+	else:
+		bike_key_locked = false
+
+
+var camera_toggle_locked := false
+var bike_key_locked := false
+
+
+func toggle_camera():
+	using_first_person = !using_first_person
+	camera_3rd.current = !using_first_person
+	camera_1st.current = using_first_person
+
+
+func next_bike():
+	var next := (int(current_bike) + 1) % 12
+	set_bike_type(next)
+
+
+func set_bike_type(type: BikeType):
+	current_bike = type
+
+	match type:
+
+		BikeType.BMX_STREET:
+			mass = 11.5
+			max_engine_force = 95
+			wheelie_torque = 58
+			max_steering = 0.52
+			max_brake_force = 18
+
+		BikeType.BMX_PARK:
+			mass = 10.8
+			max_engine_force = 90
+			wheelie_torque = 62
+			max_steering = 0.55
+			max_brake_force = 16
+
+		BikeType.DIRT_JUMPER:
+			mass = 12.2
+			max_engine_force = 110
+			wheelie_torque = 55
+			max_steering = 0.48
+			max_brake_force = 20
+
+		BikeType.STREET_BIKE:
+			mass = 14.5
+			max_engine_force = 160
+			wheelie_torque = 48
+			max_steering = 0.40
+			max_brake_force = 28
+
+		BikeType.SPORT_BIKE:
+			mass = 18.0
+			max_engine_force = 280
+			wheelie_torque = 42
+			max_steering = 0.35
+			max_brake_force = 35
+
+		BikeType.CRUISER:
+			mass = 16.5
+			max_engine_force = 130
+			wheelie_torque = 38
+			max_steering = 0.38
+			max_brake_force = 22
+
+		BikeType.SCOOTER:
+			mass = 9.5
+			max_engine_force = 70
+			wheelie_torque = 45
+			max_steering = 0.50
+			max_brake_force = 14
+
+		BikeType.ELECTRIC_SCOOTER:
+			mass = 14.0
+			max_engine_force = 140
+			wheelie_torque = 32
+			max_steering = 0.42
+			max_brake_force = 25
+
+		BikeType.ELECTRIC_BIKE:
+			mass = 22.0
+			max_engine_force = 180
+			wheelie_torque = 28
+			max_steering = 0.36
+			max_brake_force = 30
+
+		BikeType.TRIALS_BIKE:
+			mass = 10.2
+			max_engine_force = 85
+			wheelie_torque = 70
+			max_steering = 0.58
+			max_brake_force = 22
+
+		BikeType.FAT_BIKE:
+			mass = 17.5
+			max_engine_force = 120
+			wheelie_torque = 35
+			max_steering = 0.34
+			max_brake_force = 26
+
+		BikeType.FIXED_GEAR:
+			mass = 9.8
+			max_engine_force = 100
+			wheelie_torque = 50
+			max_steering = 0.48
+			max_brake_force = 12
+
+	update_hud()
+
+
+func bike_name(type) -> String:
+	match type:
+		0: return "BMX Street"
+		1: return "BMX Park"
+		2: return "Dirt Jumper"
+		3: return "Street Bike"
+		4: return "Sport Bike"
+		5: return "Cruiser"
+		6: return "Scooter"
+		7: return "Electric Scooter"
+		8: return "Electric Bike"
+		9: return "Trials Bike"
+		10: return "Fat Bike"
+		11: return "Fixed Gear"
+		_: return "Unknown"
+
+
+func next_map():
+	map_index = (map_index + 1) % maps.size()
+	load_map(map_index)
+
+
+func load_map(index: int):
+	if index < 0 or index >= map_paths.size():
+		return
+
+	var path = map_paths[index]
+
+	if not ResourceLoader.exists(path):
+		push_warning("Map missing: " + path)
+		return
+
+	current_map_name = maps[index]
+	map_index = index
+
+	get_tree().change_scene_to_file(path)
+
+
+# ==============================
+# AUTOMATIC HUD
+# ==============================
+
+func create_hud():
+	hud_layer = CanvasLayer.new()
+	hud_layer.name = "HUD"
+	add_child(hud_layer)
+
+	var root := Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_layer.add_child(root)
+
+	# Top bar
+	var top := Panel.new()
+	top.position = Vector2(15, 15)
+	top.custom_minimum_size = Vector2(230, 110)
+	root.add_child(top)
+
+	var top_box := VBoxContainer.new()
+	top_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	top_box.add_theme_constant_override("separation", 6)
+	top.add_child(top_box)
+
+	speed_label = Label.new()
+	speed_label.text = "0 km/h"
+	speed_label.add_theme_font_size_override("font_size", 28)
+	top_box.add_child(speed_label)
+
+	bike_label = Label.new()
+	bike_label.text = "BMX Street"
+	top_box.add_child(bike_label)
+
+	map_label = Label.new()
+	map_label.text = "City Streets"
+	top_box.add_child(map_label)
+
+	# Bottom controls
+	bottom_controls = HBoxContainer.new()
+	bottom_controls.anchor_left = 0.0
+	bottom_controls.anchor_right = 1.0
+	bottom_controls.anchor_top = 1.0
+	bottom_controls.anchor_bottom = 1.0
+	bottom_controls.offset_top = -120
+	bottom_controls.offset_bottom = -15
+	bottom_controls.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom_controls.add_theme_constant_override("separation", 8)
+	root.add_child(bottom_controls)
+
+	make_button("LEFT", _left_down, _left_up)
+	make_button("RIGHT", _right_down, _right_up)
+	make_button("BRAKE", _brake_down, _brake_up)
+	make_button("ACCEL", _accel_down, _accel_up)
+	make_button("WHEELIE", _wheelie_down, _wheelie_up)
+	make_button("CAMERA", _camera_pressed)
+	make_button("BIKE", _bike_pressed)
+	make_button("MAP", _map_pressed)
+
+
+func make_button(title: String, down_callback: Callable, up_callback: Callable = Callable()):
+	var button := Button.new()
+	button.text = title
+	button.custom_minimum_size = Vector2(90, 85)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.add_theme_font_size_override("font_size", 16)
+	bottom_controls.add_child(button)
+
+	button.button_down.connect(down_callback)
+
+	if up_callback.is_valid():
+		button.button_up.connect(up_callback)
+
+
+func _left_down():
+	touch_left = true
+
+func _left_up():
+	touch_left = false
+
+func _right_down():
+	touch_right = true
+
+func _right_up():
+	touch_right = false
+
+func _brake_down():
+	touch_brake = true
+
+func _brake_up():
+	touch_brake = false
+
+func _accel_down():
+	touch_accelerate = true
+
+func _accel_up():
+	touch_accelerate = false
+
+func _wheelie_down():
+	touch_wheelie = true
+
+func _wheelie_up():
+	touch_wheelie = false
+
+func _camera_pressed():
+	toggle_camera()
+
+func _bike_pressed():
+	next_bike()
+
+func _map_pressed():
+	next_map()
+
+
+func update_hud():
+	if speed_label:
+		speed_label.text = "Speed: %d km/h" % int(linear_velocity.length() * 3.6)
+
+	if bike_label:
+		bike_label.text = "Bike: " + bike_name(current_bike)
+
+	if map_label:
+		map_label.text = "Map: " + current_map_name
+
+
+func _process(_delta):
+	update_hud()
